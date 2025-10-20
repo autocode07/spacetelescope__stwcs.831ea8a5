@@ -1001,10 +1001,6 @@ def determine_refframe(phdr):
         One of the FITS WCS standard reference frames.
 
     """
-    try:
-        refframe = phdr['REFFRAME'].upper()
-    except KeyError:
-        refframe = None
     if refframe == "GSC1":
         refframe = "FK5"
     elif refframe != "ICRS":
