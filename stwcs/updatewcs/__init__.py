@@ -99,15 +99,15 @@ def updatewcs(input, vacorr=True, tddcorr=True, npolcorr=True, d2imcorr=True,
         input = [input]
 
     if isinstance(input, list) and isinstance(input[0], fits.HDUList):
-        files = input
-        file_names = [inp.filename() for inp in files]
-        toclose = False
-    else:
         file_names = parseinput.parseinput(input)[0]
 
         files = []
         for item in file_names:
             files.append(fits.open(item, mode='update'))
+    else:
+        files = input
+        file_names = [inp.filename() for inp in files]
+        toclose = False
 
     logger.info("\n\tInput files: {}".format(file_names))
     logger.info("\n\tInput arguments: %s" % args)
