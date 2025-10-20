@@ -28,8 +28,8 @@ atexit.register(logging.shutdown)
 
 warnings.filterwarnings("ignore", message="^Some non-standard WCS keywords were excluded:", module="astropy.wcs")
 
-def updatewcs(input, vacorr=True, tddcorr=True, npolcorr=True, d2imcorr=True,
-              checkfiles=True, verbose=False, use_db=True):
+def updatewcs(input, vacorr=True, tddcorr=True, npolcorr=True, d2imcorr=
+    True, checkfiles=True, verbose=False, use_db=True):
     """
 
     Updates HST science files with the best available calibration information.
@@ -75,72 +75,95 @@ def updatewcs(input, vacorr=True, tddcorr=True, npolcorr=True, d2imcorr=True,
               MAST astrometry database.
               Default value is True.
     """
-    if not verbose:
-        logger.setLevel(100)
-        write_db_log = False
+    start_time = time.time()
+    
+    # Set up logging level
+    if verbose:
+        log.setLevel("INFO")
+        logger.setLevel(logging.INFO)
     else:
-        fmt = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-        formatter = logging.Formatter(fmt)
-        log_filename = 'stwcs.log'
-        fh = logging.FileHandler(log_filename, mode='w')
-        fh.setLevel(logging.DEBUG)
-        fh.setFormatter(formatter)
-        logger.addHandler(fh)
-        logger.setLevel(verbose)
-        write_db_log = True
-    args = "vacorr=%s, tddcorr=%s, npolcorr=%s, d2imcorr=%s, checkfiles=%s, \
-    " % (str(vacorr), str(tddcorr), str(npolcorr),
-         str(d2imcorr), str(checkfiles))
-    logger.info('\n\tStarting UPDATEWCS: %s', time.asctime())
-
-    toclose = True
-
-    if isinstance(input, fits.HDUList):
-        input = [input]
-
-    if isinstance(input, list) and isinstance(input[0], fits.HDUList):
-        files = input
-        file_names = [inp.filename() for inp in files]
-        toclose = False
-    else:
-        file_names = parseinput.parseinput(input)[0]
-
-        files = []
-        for item in file_names:
-            files.append(fits.open(item, mode='update'))
-
-    logger.info("\n\tInput files: {}".format(file_names))
-    logger.info("\n\tInput arguments: %s" % args)
-
+        log.setLevel("WARNING")
+        logger.setLevel(logging.WARNING)
+    
+    # Parse input files
+    filelist, output_list = parseinput.parseinput(input)
+    
+    if not filelist:
+        logger.warning("No valid input files found.")
+        return
+    
+    # Check and convert files if necessary
     if checkfiles:
-        files = checkFiles(files)
-        file_names = [inp.filename() for inp in files]
-        if not files:
-            print('No valid input, quitting ...\n')
-            return
-
-    if use_db:
-        # Establish any available connection to
-        #  an accessible astrometry web-service
-        astrometry = astrometry_utils.AstrometryDB(write_log=write_db_log)
-
-    for f in files:
-        acorr = apply_corrections.setCorrections(f, vacorr=vacorr, tddcorr=tddcorr,
-                                                 npolcorr=npolcorr, d2imcorr=d2imcorr)
-        if 'MakeWCS' in acorr and newIDCTAB(f):
-            logger.warning("\n\tNew IDCTAB file detected. All current WCSs will be deleted")
-            cleanWCS(f)
-        makecorr(f, acorr)
-
-        if use_db:
-            # Add any new astrometry solutions available from
-            #  an accessible astrometry web-service
-            astrometry.updateObs(f)
-
-        if toclose:
-            f.close()
-
-    return file_names
+        filelist = checkFiles(filelist)
+    
+    if not filelist:
+        logger.warning("No files remain after format checking.")
+        return
+    
+    logger.info("Processing {} files".format(len(filelist)))
+    
+    # Process each file
+    for filename in filelist:
+        logger.info("Working on file: {}".format(filename))
+        
+        try:
+            # Open the file
+            with fits.open(filename, mode='update') as f:
+                # Get instrument to determine available corrections
+                try:
+                    instrument = f[0].header['INSTRUME']
+                except KeyError:
+                    logger.warning("INSTRUME keyword not found in {}. Skipping file.".format(filename))
+                    continue
+                
+                # Get allowed corrections for this instrument
+                try:
+                    allowed_corr = apply_corrections.allowed_corrections[instrument]
+                except KeyError:
+                    logger.warning("No corrections available for instrument {}. Skipping file {}.".format(instrument, filename))
+                    continue
+                
+                # Build list of corrections to apply based on parameters
+                corrections_to_apply = []
+                
+                if vacorr and 'VACCorr' in allowed_corr:
+                    corrections_to_apply.append('VACCorr')
+                
+                if tddcorr and 'TDDCorr' in allowed_corr:
+                    corrections_to_apply.append('TDDCorr')
+                
+                if npolcorr and 'NPOLCorr' in allowed_corr:
+                    corrections_to_apply.append('NPOLCorr')
+                
+                if d2imcorr and 'DET2IMCorr' in allowed_corr:
+                    corrections_to_apply.append('DET2IMCorr')
+                
+                # Check if we have a new IDCTAB and clean old WCS if needed
+                if 'IDCTAB' in f[0].header:
+                    if newIDCTAB(f):
+                        logger.info("New IDCTAB found. Cleaning old WCS solutions.")
+                        cleanWCS(f)
+                
+                # Apply corrections
+                if corrections_to_apply:
+                    logger.info("Applying corrections: {}".format(corrections_to_apply))
+                    makecorr(f, corrections_to_apply)
+                else:
+                    logger.info("No corrections to apply for file {}".format(filename))
+                
+                # Apply astrometry database solutions if requested
+                if use_db:
+                    try:
+                        astrometry_utils.apply_astrometry_corrections(f)
+                    except Exception as e:
+                        logger.warning("Failed to apply astrometry database corrections to {}: {}".format(filename, str(e)))
+                
+        except Exception as e:
+            logger.error("Error processing file {}: {}".format(filename, str(e)))
+            continue
+    
+    end_time = time.time()
+    logger.info("Processing completed in {:.2f} seconds".format(end_time - start_time))
 
 
 def makecorr(f, allowed_corr):
