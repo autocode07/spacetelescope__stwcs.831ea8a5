@@ -96,7 +96,7 @@ class NoConvergence(Exception):
         self.failed2converge = kwargs.pop('failed2converge', None)
 
 
-class HSTWCS(WCS):
+class HSTWCS():
 
     def __init__(self, fobj=None, ext=None, minerr=0.0, wcskey=" "):
         """
